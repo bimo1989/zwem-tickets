@@ -95,7 +95,14 @@ export async function GET() {
     .order("event_date", { ascending: false });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ events: data });
+
+  // Sold tickets and revenue per event, from the event_sales view. Sent
+  // alongside rather than merged in, so the event rows keep their shape.
+  const { data: sales } = await supabase
+    .from("event_sales")
+    .select("event_id, tickets_paid, tickets_pending, revenue_cents");
+
+  return NextResponse.json({ events: data, sales: sales ?? [] });
 }
 
 export async function POST(req: NextRequest) {

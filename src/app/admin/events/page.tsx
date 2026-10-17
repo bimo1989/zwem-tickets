@@ -8,6 +8,14 @@ import type { BankAccountRow, EventPriceTierRow, EventRow } from "@/lib/supabase
 
 type EventWithTiers = EventRow & { event_price_tiers: EventPriceTierRow[] };
 
+/** Sold tickets and revenue per event, from the event_sales view. */
+type EventSales = {
+  event_id: string;
+  tickets_paid: number;
+  tickets_pending: number;
+  revenue_cents: number;
+};
+
 type TierForm = { label: string; price_euro: string };
 
 type FormState = {
@@ -58,6 +66,7 @@ const DELETE_CONFIRM_PHRASE = "verwijder evenement";
 
 export default function AdminEventsPage() {
   const [events, setEvents] = useState<EventWithTiers[]>([]);
+  const [sales, setSales] = useState<EventSales[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccountRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -74,8 +83,20 @@ export default function AdminEventsPage() {
       .then((res) => res.json())
       .then((data) => {
         setEvents(data.events ?? []);
+        setSales(data.sales ?? []);
         setLoading(false);
       });
+  }
+
+  function salesFor(eventId: string): EventSales {
+    return (
+      sales.find((s) => s.event_id === eventId) ?? {
+        event_id: eventId,
+        tickets_paid: 0,
+        tickets_pending: 0,
+        revenue_cents: 0,
+      }
+    );
   }
 
   useEffect(() => {
@@ -584,6 +605,27 @@ export default function AdminEventsPage() {
                       })}
                     </>
                   )}
+                </p>
+                {/* Only paid orders count towards the revenue; pending ones
+                    still hold a seat, so they're shown separately. */}
+                <p className="mt-1 text-sm">
+                  <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                    €{(salesFor(ev.id).revenue_cents / 100).toFixed(2)}
+                  </span>
+                  <span className="text-zinc-500">
+                    {" · "}
+                    {salesFor(ev.id).tickets_paid} betaald
+                    {salesFor(ev.id).tickets_pending > 0 &&
+                      ` · ${salesFor(ev.id).tickets_pending} in afwachting`}
+                    {" · nog "}
+                    {Math.max(
+                      ev.capacity -
+                        salesFor(ev.id).tickets_paid -
+                        salesFor(ev.id).tickets_pending,
+                      0
+                    )}
+                    {" vrij"}
+                  </span>
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
