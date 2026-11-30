@@ -2,18 +2,29 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import InvoicesPanel from "./invoices-panel";
 import ReminderPanel from "./reminder-panel";
 import RulesPanel from "./rules-panel";
 import type { BankAccountRow, EventPriceTierRow, EventRow } from "@/lib/supabase";
 
 type EventWithTiers = EventRow & { event_price_tiers: EventPriceTierRow[] };
 
-/** Sold tickets and revenue per event, from the event_sales view. */
+/**
+ * Sold tickets, revenue and check-ins per event, from the event_sales view.
+ *
+ * Everything migration 0020 added is optional: a database that is one
+ * migration behind should show fewer numbers, not break the page.
+ */
 type EventSales = {
   event_id: string;
   tickets_paid: number;
   tickets_pending: number;
   revenue_cents: number;
+  checked_in?: number;
+  revenue_online_cents?: number;
+  revenue_transfer_cents?: number;
+  paid_orders_online?: number;
+  paid_orders_transfer?: number;
 };
 
 type TierForm = { label: string; price_euro: string };
@@ -614,7 +625,10 @@ export default function AdminEventsPage() {
                   </span>
                   <span className="text-zinc-500">
                     {" · "}
-                    {salesFor(ev.id).tickets_paid} betaald
+                    {salesFor(ev.id).tickets_paid} deelnemer
+                    {salesFor(ev.id).tickets_paid === 1 ? "" : "s"}
+                    {" · "}
+                    {salesFor(ev.id).checked_in ?? 0} ingecheckt
                     {salesFor(ev.id).tickets_pending > 0 &&
                       ` · ${salesFor(ev.id).tickets_pending} in afwachting`}
                     {" · nog "}
@@ -627,6 +641,19 @@ export default function AdminEventsPage() {
                     {" vrij"}
                   </span>
                 </p>
+                {/* How the money came in. Hidden when nothing is paid yet,
+                    and when migration 0020 hasn't run — two zeroes next to a
+                    real revenue figure would just be wrong. */}
+                {salesFor(ev.id).revenue_cents > 0 &&
+                  salesFor(ev.id).revenue_online_cents !== undefined && (
+                  <p className="text-xs text-zinc-500">
+                    Bancontact €
+                    {((salesFor(ev.id).revenue_online_cents ?? 0) / 100).toFixed(2)} (
+                    {salesFor(ev.id).paid_orders_online ?? 0}) · overschrijving €
+                    {((salesFor(ev.id).revenue_transfer_cents ?? 0) / 100).toFixed(2)} (
+                    {salesFor(ev.id).paid_orders_transfer ?? 0})
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -664,6 +691,7 @@ export default function AdminEventsPage() {
                   Bewerk
                 </button>
                 <RulesPanel event={ev} onEventChange={loadEvents} />
+                <InvoicesPanel eventId={ev.id} eventTitle={ev.title} />
                 <ReminderPanel eventId={ev.id} eventTitle={ev.title} />
                 <button
                   onClick={() => handleDuplicate(ev)}

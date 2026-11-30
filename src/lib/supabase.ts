@@ -139,4 +139,33 @@ export type EventSalesRow = {
   tickets_paid: number;
   tickets_pending: number;
   revenue_cents: number;
+  /**
+   * Added by migration 0020, and optional because of it: until that migration
+   * is run the view simply doesn't have these columns, and the admin has to
+   * keep working rather than show NaN everywhere.
+   */
+  checked_in?: number;
+  /** Paid online through Mollie (Bancontact, card). */
+  revenue_online_cents?: number;
+  revenue_transfer_cents?: number;
+  paid_orders_online?: number;
+  paid_orders_transfer?: number;
+};
+
+/**
+ * One invoice filed against an event (migration 0020). The file itself lives
+ * in the private event-invoices bucket; `file_path` is a path inside it, so it
+ * is never linked directly — see /api/admin/events/[id]/invoices/[invoiceId].
+ */
+export type EventInvoiceRow = {
+  id: string;
+  event_id: string;
+  label: string;
+  /** null when the amount isn't settled yet; a year total then says so. */
+  amount_cents: number | null;
+  invoice_date: string | null;
+  file_path: string;
+  file_name: string;
+  file_size_bytes: number | null;
+  created_at: string;
 };

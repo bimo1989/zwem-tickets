@@ -11,6 +11,7 @@ const TABS = [
   { href: "/admin/waitlist", label: "Wachtlijst" },
   { href: "/admin/scan", label: "Check-in" },
   { href: "/admin/reconcile", label: "Bankafschrift" },
+  { href: "/admin/jaaroverzicht", label: "Jaaroverzicht" },
   { href: "/admin/settings", label: "Instellingen" },
 ];
 

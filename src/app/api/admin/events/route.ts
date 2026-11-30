@@ -96,11 +96,11 @@ export async function GET() {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  // Sold tickets and revenue per event, from the event_sales view. Sent
-  // alongside rather than merged in, so the event rows keep their shape.
-  const { data: sales } = await supabase
-    .from("event_sales")
-    .select("event_id, tickets_paid, tickets_pending, revenue_cents");
+  // Sold tickets, revenue and check-ins per event, from the event_sales view.
+  // Sent alongside rather than merged in, so the event rows keep their shape.
+  // select("*") because migration 0020 adds columns: naming them would turn a
+  // database that is one migration behind into an error.
+  const { data: sales } = await supabase.from("event_sales").select("*");
 
   return NextResponse.json({ events: data, sales: sales ?? [] });
 }

@@ -129,7 +129,20 @@ select
   e.capacity,
   coalesce(sum(o.quantity) filter (where o.status = 'paid'), 0) as tickets_paid,
   coalesce(sum(o.quantity) filter (where o.status = 'open'), 0) as tickets_pending,
-  coalesce(sum(o.amount_cents) filter (where o.status = 'paid'), 0) as revenue_cents
+  coalesce(sum(o.amount_cents) filter (where o.status = 'paid'), 0) as revenue_cents,
+  -- Scanned at the door. Lower than tickets_paid when people didn't show up.
+  coalesce(sum(o.checked_in_count) filter (where o.status = 'paid'), 0) as checked_in,
+  -- The income split the way the money actually arrives (see migration 0020).
+  coalesce(
+    sum(o.amount_cents) filter (where o.status = 'paid' and o.payment_method = 'mollie'),
+    0
+  ) as revenue_online_cents,
+  coalesce(
+    sum(o.amount_cents) filter (where o.status = 'paid' and o.payment_method = 'bank_transfer'),
+    0
+  ) as revenue_transfer_cents,
+  count(*) filter (where o.status = 'paid' and o.payment_method = 'mollie') as paid_orders_online,
+  count(*) filter (where o.status = 'paid' and o.payment_method = 'bank_transfer') as paid_orders_transfer
 from events e
 left join orders o on o.event_id = e.id
 group by e.id, e.title, e.capacity;
@@ -150,6 +163,29 @@ create index if not exists event_agreements_event_id_idx on event_agreements(eve
 -- Public bucket for an event's rules document (PDF or photo).
 insert into storage.buckets (id, name, public)
 values ('event-rules', 'event-rules', true)
+on conflict (id) do nothing;
+
+-- Invoices per event: the costs, totalled per year in /admin/jaaroverzicht
+-- (see migration 0020). The amount is typed in next to the file so a year
+-- can be added up without opening every PDF.
+create table if not exists event_invoices (
+  id uuid primary key default gen_random_uuid(),
+  event_id uuid not null references events(id) on delete cascade,
+  label text not null,              -- e.g. "Huur zwembad"
+  amount_cents integer,             -- null = amount not known yet
+  invoice_date date,
+  file_path text not null,          -- path inside the bucket, not a public URL
+  file_name text not null,          -- the name as uploaded
+  file_size_bytes integer,
+  created_at timestamptz not null default now()
+);
+alter table event_invoices enable row level security;
+create index if not exists event_invoices_event_id_idx on event_invoices(event_id);
+
+-- PRIVATE bucket, unlike event-rules: an invoice carries supplier details and
+-- amounts, so it is only handed out through a signed URL from an admin route.
+insert into storage.buckets (id, name, public)
+values ('event-invoices', 'event-invoices', false)
 on conflict (id) do nothing;
 
 -- Scan-only access codes for volunteers (see migration 0010). Handed out from
