@@ -52,6 +52,12 @@ export async function POST(req: NextRequest) {
       status: "already_used",
       message: `Al volledig ingecheckt (${order.checked_in_count}/${order.quantity}).`,
       order: role === "admin" ? order : undefined,
+      checkin: {
+        order_id: order.id,
+        event_id: order.event_id,
+        checked_in_count: order.checked_in_count,
+        quantity: order.quantity,
+      },
     });
   }
 
@@ -70,5 +76,12 @@ export async function POST(req: NextRequest) {
     status: "ok",
     message: `Welkom, ${updated.buyer_name}! (${updated.checked_in_count}/${updated.quantity})`,
     order: role === "admin" ? updated : undefined,
+    // Lets the door list tick this line without reloading the whole list.
+    checkin: {
+      order_id: updated.id,
+      event_id: updated.event_id,
+      checked_in_count: updated.checked_in_count,
+      quantity: updated.quantity,
+    },
   });
 }
