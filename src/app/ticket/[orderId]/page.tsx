@@ -82,7 +82,7 @@ export default async function TicketPage({
             />
           </>
         ) : (
-          <FailedPayment status={order.status} eventId={event.id} />
+          <FailedPayment order={order} eventId={event.id} />
         )}
       </main>
     </div>
@@ -189,29 +189,31 @@ function PracticalInfo({ event }: { event: EventRow }) {
   );
 }
 
-function FailedPayment({
-  status,
-  eventId,
-}: {
-  status: OrderRow["status"];
-  eventId: string;
-}) {
+function FailedPayment({ order, eventId }: { order: OrderRow; eventId: string }) {
   const text: Record<string, string> = {
     expired: "De betaling is verlopen — er is niets afgerekend.",
     canceled: "De betaling is geannuleerd — er is niets afgerekend.",
     failed: "De betaling is mislukt — er is niets afgerekend.",
   };
 
+  // A ticket that was paid and then cancelled is a different story: there was
+  // money, so saying "er is niets afgerekend" would be a plain untruth.
+  const wasPaid = order.status === "canceled" && !!order.paid_at;
+  const refunded = order.refunded_cents ?? 0;
+  const message = wasPaid
+    ? refunded > 0
+      ? `Deze inschrijving is geannuleerd. Er is €${(refunded / 100).toFixed(2)} terugbetaald.`
+      : "Deze inschrijving is geannuleerd. Neem contact op met de organisatie over het betaalde bedrag."
+    : (text[order.status] ?? "De betaling is niet doorgegaan.");
+
   return (
     <div className="mt-8 rounded-2xl border border-red-200 bg-red-50 p-6 dark:border-red-900/60 dark:bg-red-950/30">
-      <p className="text-sm font-medium text-red-800 dark:text-red-300">
-        {text[status] ?? "De betaling is niet doorgegaan."}
-      </p>
+      <p className="text-sm font-medium text-red-800 dark:text-red-300">{message}</p>
       <a
         href={`/event/${eventId}`}
         className="mt-4 inline-block rounded-full bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
       >
-        Opnieuw proberen
+        {wasPaid ? "Opnieuw inschrijven" : "Opnieuw proberen"}
       </a>
     </div>
   );

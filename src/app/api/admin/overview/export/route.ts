@@ -76,6 +76,7 @@ export async function GET(req: NextRequest) {
     { header: "Overschrijving", key: "transfer", width: 15, style: { numFmt: MONEY } },
     { header: "Aantal OS", key: "transferCount", width: 11 },
     { header: "Totaal ontvangen", key: "revenue", width: 17, style: { numFmt: MONEY } },
+    { header: "Terugbetaald", key: "refunded", width: 14, style: { numFmt: MONEY } },
     { header: "Facturen", key: "invoiceCount", width: 10 },
     { header: "Kosten", key: "costs", width: 14, style: { numFmt: MONEY } },
     { header: "Resultaat", key: "result", width: 14, style: { numFmt: MONEY } },
@@ -90,6 +91,7 @@ export async function GET(req: NextRequest) {
     transfer: 0,
     transferCount: 0,
     revenue: 0,
+    refunded: 0,
     invoiceCount: 0,
     costs: 0,
   };
@@ -111,6 +113,7 @@ export async function GET(req: NextRequest) {
       transfer: (s?.revenue_transfer_cents ?? 0) / 100,
       transferCount: s?.paid_orders_transfer ?? 0,
       revenue,
+      refunded: (s?.refunded_cents ?? 0) / 100,
       invoiceCount: own.length,
       costs,
       result: revenue - costs,
@@ -123,6 +126,7 @@ export async function GET(req: NextRequest) {
     totals.transfer += (s?.revenue_transfer_cents ?? 0) / 100;
     totals.transferCount += s?.paid_orders_transfer ?? 0;
     totals.revenue += revenue;
+    totals.refunded += (s?.refunded_cents ?? 0) / 100;
     totals.invoiceCount += own.length;
     totals.costs += costs;
   }
@@ -138,6 +142,7 @@ export async function GET(req: NextRequest) {
     transfer: totals.transfer,
     transferCount: totals.transferCount,
     revenue: totals.revenue,
+    refunded: totals.refunded,
     invoiceCount: totals.invoiceCount,
     costs: totals.costs,
     result: totals.revenue - totals.costs,

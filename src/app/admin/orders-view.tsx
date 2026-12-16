@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { EventRow, OrderRow } from "@/lib/supabase";
 // Type-only, so none of auth.ts's server imports reach the browser bundle.
 import type { Role } from "@/lib/auth";
@@ -33,6 +33,17 @@ export default function OrdersView() {
   const [loading, setLoading] = useState(true);
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [confirmingCancelId, setConfirmingCancelId] = useState<string | null>(null);
+  // Cancelling a PAID order is its own thing: the ticket is withdrawn and
+  // something has to be decided about the money.
+  const [cancelPaidId, setCancelPaidId] = useState<string | null>(null);
+  const [refundChoice, setRefundChoice] = useState<"refund" | "keep">("refund");
+  const [refundAmount, setRefundAmount] = useState("");
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelBusy, setCancelBusy] = useState(false);
+  // Correcting contact details — a mistyped phone number is the usual one.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", email: "", phone: "" });
+  const [editBusy, setEditBusy] = useState(false);
   // Skipping is local to this sitting; marking someone done is shared, so a
   // second volunteer doesn't message them again.
   const [skippedIds, setSkippedIds] = useState<string[]>([]);
@@ -65,16 +76,29 @@ export default function OrdersView() {
   const summary = useMemo(() => {
     const paid = filteredOrders.filter((o) => o.status === "paid");
     const pending = filteredOrders.filter((o) => o.status === "open");
+
+    // Money that stayed with the club after a cancellation is still income,
+    // which is how the year overview counts it too. Without this the two
+    // pages would quietly disagree.
+    const keptAfterCancel = filteredOrders
+      .filter((o) => o.status === "canceled" && !!o.paid_at)
+      .reduce((sum, o) => sum + (o.amount_cents - (o.refunded_cents ?? 0)), 0);
+
     return {
       paidCount: paid.reduce((sum, o) => sum + o.quantity, 0),
       pendingCount: pending.reduce((sum, o) => sum + o.quantity, 0),
-      revenueCents: paid.reduce((sum, o) => sum + o.amount_cents, 0),
+      revenueCents: paid.reduce((sum, o) => sum + o.amount_cents, 0) + keptAfterCancel,
     };
   }, [filteredOrders]);
 
-  async function handleCancel(orderId: string) {
+  async function handleCancel(
+    orderId: string,
+    body?: { refundedCents: number; reason?: string }
+  ) {
     const res = await fetch(`/api/admin/orders/${orderId}/cancel`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
     });
     const data = await res.json();
     setConfirmingCancelId(null);
@@ -84,6 +108,72 @@ export default function OrdersView() {
       return;
     }
     setOrders((prev) => prev.map((o) => (o.id === orderId ? data.order : o)));
+  }
+
+  function startCancelPaid(o: OrderRow) {
+    setCancelPaidId(o.id);
+    setRefundChoice("refund");
+    // Defaults to the full amount: giving everything back is the normal case,
+    // and a different figure should be typed on purpose.
+    setRefundAmount((o.amount_cents / 100).toFixed(2));
+    setCancelReason("");
+  }
+
+  async function confirmCancelPaid(o: OrderRow) {
+    let refundedCents = 0;
+    if (refundChoice === "refund") {
+      const parsed = Number(refundAmount.replace(",", "."));
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        alert("Vul een geldig bedrag in.");
+        return;
+      }
+      refundedCents = Math.round(parsed * 100);
+      if (refundedCents > o.amount_cents) {
+        alert("Je kan niet meer terugbetalen dan er betaald is.");
+        return;
+      }
+    }
+
+    setCancelBusy(true);
+    await handleCancel(o.id, { refundedCents, reason: cancelReason.trim() || undefined });
+    setCancelBusy(false);
+    setCancelPaidId(null);
+  }
+
+  function startEdit(o: OrderRow) {
+    setEditingId(o.id);
+    setEditForm({
+      name: o.buyer_name,
+      email: o.buyer_email,
+      phone: o.buyer_phone ?? "",
+    });
+  }
+
+  async function saveEdit(o: OrderRow) {
+    setEditBusy(true);
+
+    // A volunteer may only correct the phone number, so don't send fields
+    // the server would refuse for them.
+    const patch: Record<string, string | null> = { buyer_phone: editForm.phone.trim() };
+    if (isAdmin) {
+      patch.buyer_name = editForm.name.trim();
+      patch.buyer_email = editForm.email.trim();
+    }
+
+    const res = await fetch(`/api/admin/orders/${o.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json();
+    setEditBusy(false);
+
+    if (!res.ok) {
+      alert(data.error ?? "Kon de gegevens niet aanpassen.");
+      return;
+    }
+    setOrders((prev) => prev.map((x) => (x.id === o.id ? data.order : x)));
+    setEditingId(null);
   }
 
   async function handleResendTicket(orderId: string) {
@@ -298,6 +388,165 @@ export default function OrdersView() {
             {o.status === "paid" ? "Ticket via WhatsApp" : "WhatsApp sturen"}
           </a>
         )}
+        {/* Someone paid and can't come after all: the seat has to go back
+            into the pool, and the ticket has to stop working. */}
+        {isAdmin && o.status === "paid" && (
+          <button
+            onClick={() => startCancelPaid(o)}
+            className="rounded-md border border-red-200 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950"
+          >
+            Annuleer ticket
+          </button>
+        )}
+        {o.status !== "canceled" && (
+          <button
+            onClick={() => startEdit(o)}
+            className="rounded-md border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            Gegevens
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  /**
+   * The cancel and edit forms. Rendered under the row rather than inside the
+   * actions column, which is far too narrow on a wide screen.
+   */
+  function panelsFor(o: OrderRow) {
+    if (cancelPaidId !== o.id && editingId !== o.id) return null;
+
+    return (
+      <div className="flex flex-col gap-2">
+        {cancelPaidId === o.id && (
+          <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs dark:border-red-900 dark:bg-red-950/50">
+            <p className="font-medium text-red-800 dark:text-red-300">
+              Ticket van {o.buyer_name} intrekken?
+            </p>
+            <p className="mt-1 text-red-700/80 dark:text-red-300/70">
+              De QR-code werkt daarna niet meer en de plaats komt vrij. Vergist?
+              Met &quot;Markeer betaald&quot; zet je het terug.
+            </p>
+
+            <div className="mt-2 flex flex-col gap-1.5 text-red-900 dark:text-red-200">
+              <label className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="radio"
+                  name={`refund-${o.id}`}
+                  checked={refundChoice === "refund"}
+                  onChange={() => setRefundChoice("refund")}
+                />
+                <span>Terugbetaald:</span>
+                <input
+                  value={refundAmount}
+                  onChange={(e) => {
+                    setRefundAmount(e.target.value);
+                    setRefundChoice("refund");
+                  }}
+                  inputMode="decimal"
+                  className="w-20 rounded border border-red-300 px-2 py-1 dark:border-red-800 dark:bg-zinc-900 dark:text-zinc-100"
+                />
+                <span>euro</span>
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input
+                  type="radio"
+                  name={`refund-${o.id}`}
+                  checked={refundChoice === "keep"}
+                  onChange={() => setRefundChoice("keep")}
+                />
+                <span>
+                  Niets terugbetaald — de €{(o.amount_cents / 100).toFixed(2)} blijft
+                  bij de club
+                </span>
+              </label>
+            </div>
+
+            <input
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              maxLength={300}
+              placeholder="Reden (optioneel, bv. ziek)"
+              className="mt-2 w-full rounded border border-red-300 px-2 py-1 dark:border-red-800 dark:bg-zinc-900 dark:text-zinc-100"
+            />
+
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                onClick={() => confirmCancelPaid(o)}
+                disabled={cancelBusy}
+                className="rounded-md bg-red-600 px-3 py-1.5 font-medium text-white disabled:opacity-50"
+              >
+                {cancelBusy ? "Bezig..." : "Ja, trek het ticket in"}
+              </button>
+              <button
+                onClick={() => setCancelPaidId(null)}
+                className="rounded-md border border-zinc-300 px-3 py-1.5 font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              >
+                Terug
+              </button>
+            </div>
+          </div>
+        )}
+
+        {editingId === o.id && (
+          <div className="rounded-lg border border-zinc-300 bg-zinc-50 p-3 text-xs dark:border-zinc-700 dark:bg-zinc-950">
+            <p className="font-medium text-zinc-800 dark:text-zinc-200">
+              Gegevens aanpassen
+            </p>
+
+            <div className="mt-2 flex flex-col gap-1.5">
+              {isAdmin && (
+                <>
+                  <input
+                    value={editForm.name}
+                    onChange={(e) =>
+                      setEditForm((f) => ({ ...f, name: e.target.value }))
+                    }
+                    placeholder="Naam"
+                    className="w-full rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                  />
+                  <input
+                    value={editForm.email}
+                    onChange={(e) =>
+                      setEditForm((f) => ({ ...f, email: e.target.value }))
+                    }
+                    placeholder="E-mail"
+                    className="w-full rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                  />
+                </>
+              )}
+              <input
+                value={editForm.phone}
+                onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))}
+                placeholder="Telefoon, bv. 0470 12 34 56"
+                className="w-full rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+
+            <p className="mt-1.5 text-zinc-500">
+              {isAdmin
+                ? "Verander je het e-mailadres? Stuur de ticketmail daarna opnieuw, anders ligt het ticket nog bij het oude adres."
+                : "Als vrijwilliger kan je het telefoonnummer verbeteren."}
+            </p>
+
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                onClick={() => saveEdit(o)}
+                disabled={editBusy}
+                className="rounded-md bg-zinc-900 px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+              >
+                {editBusy ? "Opslaan..." : "Opslaan"}
+              </button>
+              <button
+                onClick={() => setEditingId(null)}
+                className="rounded-md border border-zinc-300 px-3 py-1.5 font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              >
+                Terug
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -438,9 +687,15 @@ export default function OrdersView() {
             </thead>
             <tbody>
               {filteredOrders.map((o) => (
-                <tr key={o.id} className="border-t border-zinc-200 dark:border-zinc-800">
+                <Fragment key={o.id}>
+                <tr className="border-t border-zinc-200 dark:border-zinc-800">
                   <td className="px-4 py-2">{o.buyer_name}</td>
-                  <td className="px-4 py-2">{o.buyer_email}</td>
+                  <td className="px-4 py-2">
+                    {o.buyer_email}
+                    {o.buyer_phone && (
+                      <span className="block text-xs text-zinc-500">{o.buyer_phone}</span>
+                    )}
+                  </td>
                   <td className="px-4 py-2">{o.quantity}</td>
                   <td className="px-4 py-2">{o.price_tier_label}</td>
                   <td className="px-4 py-2">€{(o.amount_cents / 100).toFixed(2)}</td>
@@ -453,6 +708,7 @@ export default function OrdersView() {
                     >
                       {STATUS_LABELS[o.status]}
                     </span>
+                    <CancelNote order={o} />
                   </td>
                   <td className="px-4 py-2 text-zinc-500">
                     {o.status === "paid" ? `${o.checked_in_count} / ${o.quantity}` : "—"}
@@ -465,6 +721,14 @@ export default function OrdersView() {
                   </td>
                   <td className="px-4 py-2">{actionsFor(o)}</td>
                 </tr>
+                {panelsFor(o) && (
+                  <tr className="border-t border-zinc-100 dark:border-zinc-900">
+                    <td colSpan={11} className="px-4 pb-3">
+                      <div className="max-w-xl">{panelsFor(o)}</div>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
               {filteredOrders.length === 0 && (
                 <tr>
@@ -496,12 +760,18 @@ export default function OrdersView() {
                     {o.buyer_name}
                   </p>
                   <p className="truncate text-xs text-zinc-500">{o.buyer_email}</p>
+                  {o.buyer_phone && (
+                    <p className="truncate text-xs text-zinc-500">{o.buyer_phone}</p>
+                  )}
                 </div>
-                <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLORS[o.status]}`}
-                >
-                  {STATUS_LABELS[o.status]}
-                </span>
+                <div className="shrink-0 text-right">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLORS[o.status]}`}
+                  >
+                    {STATUS_LABELS[o.status]}
+                  </span>
+                  <CancelNote order={o} />
+                </div>
               </div>
 
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
@@ -529,12 +799,31 @@ export default function OrdersView() {
 
               <div className="mt-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
                 {actionsFor(o)}
+                {panelsFor(o) && <div className="mt-2">{panelsFor(o)}</div>}
               </div>
             </div>
           ))}
         </div>
       </main>
     </div>
+  );
+}
+
+/**
+ * What happened to the money on a cancelled order. Only says something when
+ * there was money to begin with: an order that was never paid has nothing to
+ * report, and null means exactly that.
+ */
+function CancelNote({ order }: { order: OrderRow }) {
+  if (order.status !== "canceled" || order.refunded_cents === null) return null;
+
+  return (
+    <span className="mt-0.5 block text-xs text-zinc-500">
+      {order.refunded_cents > 0
+        ? `€${(order.refunded_cents / 100).toFixed(2)} terugbetaald`
+        : "geld behouden"}
+      {order.cancel_reason && ` · ${order.cancel_reason}`}
+    </span>
   );
 }
 

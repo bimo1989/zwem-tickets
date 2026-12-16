@@ -21,6 +21,8 @@ export type OverviewRow = {
   revenue_transfer_cents: number;
   paid_orders_online: number;
   paid_orders_transfer: number;
+  /** Money that went back to buyers who cancelled (migration 0021). */
+  refunded_cents: number;
   invoices: EventInvoiceRow[];
   invoice_total_cents: number;
   /** Invoices filed without an amount: they are missing from the total. */
@@ -42,6 +44,7 @@ const EMPTY_TOTALS: OverviewTotals = {
   revenue_transfer_cents: 0,
   paid_orders_online: 0,
   paid_orders_transfer: 0,
+  refunded_cents: 0,
   invoice_count: 0,
   invoice_total_cents: 0,
   invoices_without_amount: 0,
@@ -128,6 +131,7 @@ export async function GET(req: NextRequest) {
         revenue_transfer_cents: s?.revenue_transfer_cents ?? 0,
         paid_orders_online: s?.paid_orders_online ?? 0,
         paid_orders_transfer: s?.paid_orders_transfer ?? 0,
+        refunded_cents: s?.refunded_cents ?? 0,
         invoices: own,
         invoice_total_cents: own.reduce((sum, i) => sum + (i.amount_cents ?? 0), 0),
         invoices_without_amount: own.filter((i) => i.amount_cents === null).length,
@@ -145,6 +149,7 @@ export async function GET(req: NextRequest) {
       revenue_transfer_cents: acc.revenue_transfer_cents + row.revenue_transfer_cents,
       paid_orders_online: acc.paid_orders_online + row.paid_orders_online,
       paid_orders_transfer: acc.paid_orders_transfer + row.paid_orders_transfer,
+      refunded_cents: acc.refunded_cents + row.refunded_cents,
       invoice_count: acc.invoice_count + row.invoices.length,
       invoice_total_cents: acc.invoice_total_cents + row.invoice_total_cents,
       invoices_without_amount: acc.invoices_without_amount + row.invoices_without_amount,

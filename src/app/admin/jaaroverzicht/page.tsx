@@ -16,6 +16,7 @@ type OverviewRow = {
   revenue_transfer_cents: number;
   paid_orders_online: number;
   paid_orders_transfer: number;
+  refunded_cents: number;
   invoices: EventInvoiceRow[];
   invoice_total_cents: number;
   invoices_without_amount: number;
@@ -31,6 +32,7 @@ type Totals = {
   revenue_transfer_cents: number;
   paid_orders_online: number;
   paid_orders_transfer: number;
+  refunded_cents: number;
   invoice_count: number;
   invoice_total_cents: number;
   invoices_without_amount: number;
@@ -204,7 +206,11 @@ export default function YearOverviewPage() {
             />
           </div>
 
-          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <div
+            className={`mt-3 grid gap-3 sm:grid-cols-3 ${
+              totals.refunded_cents > 0 ? "lg:grid-cols-4" : ""
+            }`}
+          >
             <Card
               label="Resultaat"
               value={euro(result)}
@@ -220,6 +226,14 @@ export default function YearOverviewPage() {
                   : "betaalde tickets"
               }
             />
+            {totals.refunded_cents > 0 && (
+              <Card
+                label="Terugbetaald"
+                value={euro(totals.refunded_cents)}
+                note="aan wie annuleerde"
+                tone="amber"
+              />
+            )}
             <Card
               label="Ingecheckt"
               value={splitCount(totals.checked_in)}

@@ -32,9 +32,18 @@ export async function POST(
     return NextResponse.json({ order });
   }
 
+  // Marking a cancelled order paid again is how a mistaken cancellation is
+  // undone, so the cancellation itself has to go with it. The columns are
+  // only touched when they exist, so a database without migration 0021 keeps
+  // working.
+  const undoCancel =
+    order.status === "canceled" && "refunded_cents" in order
+      ? { canceled_at: null, refunded_cents: null, cancel_reason: null }
+      : {};
+
   const { data: updated, error: updateError } = await supabase
     .from("orders")
-    .update({ status: "paid", paid_at: new Date().toISOString() })
+    .update({ status: "paid", paid_at: new Date().toISOString(), ...undoCancel })
     .eq("id", id)
     .select()
     .single();

@@ -66,7 +66,13 @@ create table if not exists orders (
   reminder_sent_at timestamptz,           -- when the reminder for this event went out
   whatsapp_sent_at timestamptz,           -- when a WhatsApp chat was opened for this order
   agreed_at timestamptz,                  -- when the buyer accepted the rules
-  agreed_items jsonb                      -- snapshot of the exact texts they accepted
+  agreed_items jsonb,                     -- snapshot of the exact texts they accepted
+  -- Cancelling an order that was already paid (see migration 0021).
+  canceled_at timestamptz,
+  -- null = never cancelled, 0 = cancelled and the money stayed with the club,
+  -- > 0 = that much went back to the buyer.
+  refunded_cents integer,
+  cancel_reason text
 );
 
 -- The checkboxes a buyer must tick for an event (see migration 0014).
@@ -129,20 +135,47 @@ select
   e.capacity,
   coalesce(sum(o.quantity) filter (where o.status = 'paid'), 0) as tickets_paid,
   coalesce(sum(o.quantity) filter (where o.status = 'open'), 0) as tickets_pending,
-  coalesce(sum(o.amount_cents) filter (where o.status = 'paid'), 0) as revenue_cents,
+  coalesce(
+    sum(
+      case
+        when o.status = 'paid' then o.amount_cents
+        when o.status = 'canceled' and o.paid_at is not null
+          then o.amount_cents - coalesce(o.refunded_cents, 0)
+        else 0
+      end
+    ),
+    0
+  ) as revenue_cents,
   -- Scanned at the door. Lower than tickets_paid when people didn't show up.
   coalesce(sum(o.checked_in_count) filter (where o.status = 'paid'), 0) as checked_in,
-  -- The income split the way the money actually arrives (see migration 0020).
   coalesce(
-    sum(o.amount_cents) filter (where o.status = 'paid' and o.payment_method = 'mollie'),
+    sum(
+      case
+        when o.payment_method <> 'mollie' then 0
+        when o.status = 'paid' then o.amount_cents
+        when o.status = 'canceled' and o.paid_at is not null
+          then o.amount_cents - coalesce(o.refunded_cents, 0)
+        else 0
+      end
+    ),
     0
   ) as revenue_online_cents,
   coalesce(
-    sum(o.amount_cents) filter (where o.status = 'paid' and o.payment_method = 'bank_transfer'),
+    sum(
+      case
+        when o.payment_method <> 'bank_transfer' then 0
+        when o.status = 'paid' then o.amount_cents
+        when o.status = 'canceled' and o.paid_at is not null
+          then o.amount_cents - coalesce(o.refunded_cents, 0)
+        else 0
+      end
+    ),
     0
   ) as revenue_transfer_cents,
   count(*) filter (where o.status = 'paid' and o.payment_method = 'mollie') as paid_orders_online,
-  count(*) filter (where o.status = 'paid' and o.payment_method = 'bank_transfer') as paid_orders_transfer
+  count(*) filter (where o.status = 'paid' and o.payment_method = 'bank_transfer') as paid_orders_transfer,
+  -- What actually went back out, for the year overview.
+  coalesce(sum(o.refunded_cents) filter (where o.status = 'canceled'), 0) as refunded_cents
 from events e
 left join orders o on o.event_id = e.id
 group by e.id, e.title, e.capacity;
@@ -202,3 +235,4 @@ create table if not exists scanner_codes (
   last_used_at timestamptz
 );
 alter table scanner_codes enable row level security;
+

@@ -63,6 +63,13 @@ export type OrderRow = {
   reminder_sent_at: string | null;
   /** When a WhatsApp chat was opened for this order from the admin. */
   whatsapp_sent_at: string | null;
+  canceled_at: string | null;
+  /**
+   * null when the order was never cancelled, 0 when it was cancelled and the
+   * money stayed with the club, and the amount that went back otherwise.
+   */
+  refunded_cents: number | null;
+  cancel_reason: string | null;
   agreed_at: string | null;
   /** Snapshot of the exact texts this buyer accepted, kept as proof. */
   agreed_items: string[] | null;
@@ -150,6 +157,8 @@ export type EventSalesRow = {
   revenue_transfer_cents?: number;
   paid_orders_online?: number;
   paid_orders_transfer?: number;
+  /** Money that went back to buyers (migration 0021). */
+  refunded_cents?: number;
 };
 
 /**

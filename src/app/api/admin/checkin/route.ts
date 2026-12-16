@@ -40,9 +40,17 @@ export async function POST(req: NextRequest) {
   }
 
   if (order.status !== "paid") {
+    // The volunteer at the door has to say something to the person standing
+    // in front of them, so name the reason rather than the database value.
+    const reason: Record<string, string> = {
+      canceled: "Dit ticket is geannuleerd",
+      expired: "Deze betaling is verlopen",
+      failed: "Deze betaling is mislukt",
+      open: "Nog niet betaald",
+    };
     return NextResponse.json({
       status: "unpaid",
-      message: `Niet betaald (${order.status}) — toegang weigeren.`,
+      message: `${reason[order.status] ?? "Niet geldig"} — toegang weigeren.`,
       order: role === "admin" ? order : undefined,
     });
   }
