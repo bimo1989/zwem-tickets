@@ -70,6 +70,10 @@ export type OrderRow = {
    */
   refunded_cents: number | null;
   cancel_reason: string | null;
+  /** Set when the refund was performed by Mollie rather than by hand. */
+  mollie_refund_id: string | null;
+  /** Mollie's own status: queued, pending, processing, refunded, failed. */
+  refund_status: string | null;
   agreed_at: string | null;
   /** Snapshot of the exact texts this buyer accepted, kept as proof. */
   agreed_items: string[] | null;

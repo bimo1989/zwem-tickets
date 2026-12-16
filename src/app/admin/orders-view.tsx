@@ -40,6 +40,9 @@ export default function OrdersView() {
   const [refundAmount, setRefundAmount] = useState("");
   const [cancelReason, setCancelReason] = useState("");
   const [cancelBusy, setCancelBusy] = useState(false);
+  // Whether Mollie should send the money back itself, instead of the
+  // treasurer transferring it by hand.
+  const [refundViaMollie, setRefundViaMollie] = useState(true);
   // Correcting contact details — a mistyped phone number is the usual one.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({ name: "", email: "", phone: "" });
@@ -110,6 +113,62 @@ export default function OrdersView() {
     setOrders((prev) => prev.map((o) => (o.id === orderId ? data.order : o)));
   }
 
+  /** Bancontact and card payments can be sent back through Mollie. */
+  function canRefundViaMollie(o: OrderRow): boolean {
+    return o.payment_method === "mollie" && !!o.mollie_payment_id && !!o.paid_at;
+  }
+
+  function remainingRefundCents(o: OrderRow): number {
+    return o.amount_cents - (o.refunded_cents ?? 0);
+  }
+
+  /**
+   * Asks Mollie to send money back. Returns false when it didn't happen, so
+   * the caller can stop rather than record a refund that never left.
+   */
+  async function sendMollieRefund(o: OrderRow, amountCents: number): Promise<boolean> {
+    const res = await fetch(`/api/admin/orders/${o.id}/refund`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amountCents }),
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+      alert(data.error ?? "De terugbetaling is niet gelukt.");
+      return false;
+    }
+    setOrders((prev) => prev.map((x) => (x.id === o.id ? data.order : x)));
+    return true;
+  }
+
+  /** Refunding an order that is already cancelled — a change of mind, or a
+   *  first attempt that Mollie refused. */
+  function startRefund(o: OrderRow) {
+    setCancelPaidId(o.id);
+    setRefundChoice("refund");
+    setRefundAmount((remainingRefundCents(o) / 100).toFixed(2));
+    setCancelReason("");
+  }
+
+  async function confirmRefundOnly(o: OrderRow) {
+    const parsed = Number(refundAmount.replace(",", "."));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      alert("Vul een geldig bedrag in.");
+      return;
+    }
+    const amountCents = Math.round(parsed * 100);
+    if (amountCents > remainingRefundCents(o)) {
+      alert("Je kan niet meer terugbetalen dan er nog openstaat.");
+      return;
+    }
+
+    setCancelBusy(true);
+    const done = await sendMollieRefund(o, amountCents);
+    setCancelBusy(false);
+    if (done) setCancelPaidId(null);
+  }
+
   function startCancelPaid(o: OrderRow) {
     setCancelPaidId(o.id);
     setRefundChoice("refund");
@@ -117,6 +176,7 @@ export default function OrdersView() {
     // and a different figure should be typed on purpose.
     setRefundAmount((o.amount_cents / 100).toFixed(2));
     setCancelReason("");
+    setRefundViaMollie(canRefundViaMollie(o));
   }
 
   async function confirmCancelPaid(o: OrderRow) {
@@ -135,6 +195,17 @@ export default function OrdersView() {
     }
 
     setCancelBusy(true);
+
+    // Money first, bookkeeping second. The other way round would leave an
+    // order marked as refunded when Mollie had in fact refused.
+    if (refundedCents > 0 && refundViaMollie && canRefundViaMollie(o)) {
+      const done = await sendMollieRefund(o, refundedCents);
+      if (!done) {
+        setCancelBusy(false);
+        return;
+      }
+    }
+
     await handleCancel(o.id, { refundedCents, reason: cancelReason.trim() || undefined });
     setCancelBusy(false);
     setCancelPaidId(null);
@@ -398,6 +469,17 @@ export default function OrdersView() {
             Annuleer ticket
           </button>
         )}
+        {isAdmin &&
+          o.status === "canceled" &&
+          canRefundViaMollie(o) &&
+          remainingRefundCents(o) > 0 && (
+            <button
+              onClick={() => startRefund(o)}
+              className="rounded-md border border-amber-300 px-2 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-400 dark:hover:bg-amber-950"
+            >
+              Terugbetalen via Mollie
+            </button>
+          )}
         {o.status !== "canceled" && (
           <button
             onClick={() => startEdit(o)}
@@ -419,7 +501,50 @@ export default function OrdersView() {
 
     return (
       <div className="flex flex-col gap-2">
-        {cancelPaidId === o.id && (
+        {/* An order that is already cancelled gets the refund form instead:
+            the seat is long free, only the money is still open. */}
+        {cancelPaidId === o.id && o.status === "canceled" && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-900 dark:bg-amber-950/50">
+            <p className="font-medium text-amber-900 dark:text-amber-300">
+              {o.buyer_name} terugbetalen via Mollie?
+            </p>
+            <p className="mt-1 text-amber-800/80 dark:text-amber-300/70">
+              Er staat nog €{(remainingRefundCents(o) / 100).toFixed(2)} open van de
+              €{(o.amount_cents / 100).toFixed(2)} die betaald is. Het geld gaat terug
+              naar de kaart of rekening waarmee betaald is, en dat kan je niet
+              ongedaan maken.
+            </p>
+
+            <label className="mt-2 flex flex-wrap items-center gap-1.5 text-amber-900 dark:text-amber-200">
+              <span>Bedrag:</span>
+              <input
+                value={refundAmount}
+                onChange={(e) => setRefundAmount(e.target.value)}
+                inputMode="decimal"
+                className="w-20 rounded border border-amber-300 px-2 py-1 dark:border-amber-800 dark:bg-zinc-900 dark:text-zinc-100"
+              />
+              <span>euro</span>
+            </label>
+
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                onClick={() => confirmRefundOnly(o)}
+                disabled={cancelBusy}
+                className="rounded-md bg-amber-600 px-3 py-1.5 font-medium text-white disabled:opacity-50"
+              >
+                {cancelBusy ? "Bezig..." : "Ja, betaal terug"}
+              </button>
+              <button
+                onClick={() => setCancelPaidId(null)}
+                className="rounded-md border border-zinc-300 px-3 py-1.5 font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              >
+                Terug
+              </button>
+            </div>
+          </div>
+        )}
+
+        {cancelPaidId === o.id && o.status !== "canceled" && (
           <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs dark:border-red-900 dark:bg-red-950/50">
             <p className="font-medium text-red-800 dark:text-red-300">
               Ticket van {o.buyer_name} intrekken?
@@ -461,6 +586,33 @@ export default function OrdersView() {
                   bij de club
                 </span>
               </label>
+
+              {/* Who moves the money. Only Bancontact and card payments can
+                  be sent back from here; a transfer never left your own
+                  account, so no payment provider can push it back. */}
+              {refundChoice === "refund" &&
+                (canRefundViaMollie(o) ? (
+                  <label className="mt-1 flex items-start gap-1.5 rounded border border-red-300 bg-red-100/60 px-2 py-1.5 dark:border-red-800 dark:bg-red-900/30">
+                    <input
+                      type="checkbox"
+                      checked={refundViaMollie}
+                      onChange={(e) => setRefundViaMollie(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong>Meteen terugstorten via Mollie.</strong> Het geld gaat
+                      terug naar de {o.payment_method === "mollie" ? "kaart of rekening" : "rekening"}{" "}
+                      waarmee betaald is. Dit kan je niet ongedaan maken. Zet dit uit
+                      als je zelf al gestort hebt.
+                    </span>
+                  </label>
+                ) : (
+                  <p className="mt-1 text-red-700/80 dark:text-red-300/70">
+                    Betaald via overschrijving: dat geld staat op jullie eigen
+                    rekening. Stort het zelf terug via je bankapp — hier wordt het
+                    alleen genoteerd.
+                  </p>
+                ))}
             </div>
 
             <input
@@ -477,7 +629,11 @@ export default function OrdersView() {
                 disabled={cancelBusy}
                 className="rounded-md bg-red-600 px-3 py-1.5 font-medium text-white disabled:opacity-50"
               >
-                {cancelBusy ? "Bezig..." : "Ja, trek het ticket in"}
+                {cancelBusy
+                  ? "Bezig..."
+                  : refundChoice === "refund" && refundViaMollie && canRefundViaMollie(o)
+                    ? "Terugbetalen en ticket intrekken"
+                    : "Ja, trek het ticket in"}
               </button>
               <button
                 onClick={() => setCancelPaidId(null)}
@@ -822,6 +978,25 @@ function CancelNote({ order }: { order: OrderRow }) {
       {order.refunded_cents > 0
         ? `€${(order.refunded_cents / 100).toFixed(2)} terugbetaald`
         : "geld behouden"}
+      {/* Mollie doesn't pay out instantly: asked-for and arrived are two
+          different things, and only the second one is good news. */}
+      {order.refund_status && order.refund_status !== "refunded" && (
+        <span
+          className={
+            order.refund_status === "failed" || order.refund_status === "canceled"
+              ? "text-red-600 dark:text-red-400"
+              : "text-amber-600 dark:text-amber-400"
+          }
+        >
+          {order.refund_status === "failed"
+            ? " · terugbetaling MISLUKT"
+            : order.refund_status === "canceled"
+              ? " · terugbetaling geannuleerd"
+              : order.refund_status === "queued"
+                ? " · wacht op saldo bij Mollie"
+                : " · onderweg via Mollie"}
+        </span>
+      )}
       {order.cancel_reason && ` · ${order.cancel_reason}`}
     </span>
   );

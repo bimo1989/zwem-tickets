@@ -72,7 +72,12 @@ create table if not exists orders (
   -- null = never cancelled, 0 = cancelled and the money stayed with the club,
   -- > 0 = that much went back to the buyer.
   refunded_cents integer,
-  cancel_reason text
+  cancel_reason text,
+  -- A refund performed by Mollie (see migration 0022). Mollie doesn't pay out
+  -- instantly, so its own status is kept: 'queued' means the refund is waiting
+  -- for enough balance, 'refunded' means the money is on its way.
+  mollie_refund_id text,
+  refund_status text
 );
 
 -- The checkboxes a buyer must tick for an event (see migration 0014).

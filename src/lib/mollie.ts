@@ -144,3 +144,41 @@ export async function applyMolliePaymentStatus(
 
   return newStatus;
 }
+
+export type MollieRefundResult = {
+  id: string;
+  /** queued | pending | processing | refunded | failed | canceled. */
+  status: string;
+};
+
+/**
+ * Sends money back to the card or account a Bancontact/card payment came
+ * from. Only the amount is ours to decide; everything after that is Mollie's.
+ *
+ * Note what the returned status does and does not say. Mollie takes the money
+ * from the account balance, and when that is too low the refund sits at
+ * 'queued' until it isn't — so a successful call means "Mollie accepted the
+ * refund", not "the buyer has their money". The caller stores the status for
+ * exactly that reason.
+ */
+export async function createMollieRefund(
+  molliePaymentId: string,
+  amountCents: number,
+  description: string,
+  client?: SupabaseClient
+): Promise<MollieRefundResult> {
+  const mollie = await getMollieClient(client);
+
+  const refund = await mollie.paymentRefunds.create({
+    paymentId: molliePaymentId,
+    amount: { currency: "EUR", value: formatEuroCents(amountCents) },
+    // Shown to the buyer on their bank or card statement where the issuer
+    // supports it, so it says what it is rather than just a payment id.
+    description: description.slice(0, 140),
+    // Makes a retry after a network hiccup land on the same refund instead of
+    // sending the money twice.
+    idempotencyKey: `${molliePaymentId}-refund-${amountCents}`,
+  });
+
+  return { id: refund.id, status: String(refund.status) };
+}

@@ -100,7 +100,13 @@ export async function POST(
       canceled_at: new Date().toISOString(),
       // Only set for a paid order: on an unpaid one there was never money to
       // give back, and null keeps saying exactly that.
-      refunded_cents: wasPaid ? parsed.data.refundedCents : null,
+      //
+      // A Mollie refund may have run just before this call, in which case the
+      // amount it actually sent back is the truth and the form's figure must
+      // not overwrite it.
+      refunded_cents: wasPaid
+        ? (order.refunded_cents ?? parsed.data.refundedCents)
+        : null,
       cancel_reason: parsed.data.reason || null,
     })
     .eq("id", id)
